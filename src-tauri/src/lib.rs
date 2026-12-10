@@ -517,6 +517,13 @@ fn launch(path: String, args: Vec<String>) -> Result<(), String> {
   cmd.spawn().map(|_| ()).map_err(|e| format!("起動できませんでした: {e}"))
 }
 
+/// PCRPlayer付きの zip で入れたとき、exe の隣にある PCRPlayer の場所（なければ None）
+#[tauri::command]
+fn bundled_player() -> Option<String> {
+  let path = std::env::current_exe().ok()?.parent()?.join(r"PCRPlayer\PCRPlayer64.exe");
+  path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
 // ---- ペカステの起動 ----
 
 /// ペカステのアドレス（「localhost:7144」など）につながるか
@@ -553,6 +560,23 @@ async fn peercast_start(path: String, peercast: String) -> Result<String, String
   })
   .await
   .map_err(|e| e.to_string())?
+}
+
+/// PecaList を終わるときに終わらせるペカステの実行ファイル（空なら何もしない。画面の設定から変える）
+static PEERCAST_CLOSE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+#[tauri::command]
+fn set_peercast_close(path: String) {
+  *PEERCAST_CLOSE.lock().unwrap() = path.trim().to_string();
+}
+
+/// ペカステに終わるよう伝える。ペカステ自身の「-kill」を使う（動いているペカステが、設定を保存してから終わる）。
+/// ほかのアプリやペカステの古い版を間違って起動しないよう、名前を確かめ、動いているときだけ呼ぶ
+fn close_peercast() {
+  let path = std::mem::take(&mut *PEERCAST_CLOSE.lock().unwrap());
+  let exe = std::path::Path::new(&path);
+  if !exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("PeerCastStation.exe")) || !process_running(exe) { return; }
+  if let Err(e) = launch(path.clone(), vec!["-kill".into()]) { log::warn!("ペカステを終了できませんでした: {e}"); }
 }
 
 // ---- タスクトレイ ----
@@ -670,8 +694,10 @@ pub fn run() {
       fetch_bbs_subject,
       peercast_playing,
       launch,
+      bundled_player,
       peercast_start,
       set_close_to_tray,
+      set_peercast_close,
       show_if_hidden,
       load_store,
       save_store,
@@ -727,6 +753,7 @@ pub fn run() {
         use tauri::Manager;
         app.state::<p2p::P2p>().shutdown();
         app.state::<recorder::Recorders>().stop_all_and_wait(Duration::from_secs(5));
+        close_peercast(); // 録画を仕上げてから
       }
     });
 }

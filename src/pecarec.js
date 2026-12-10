@@ -54,7 +54,10 @@ export function parsePecarecXml(text, dir) {
   }
   // PeerCast の実行ファイル（<peercast><base path="…PeerCastStation.exe"/>。展開したペカレコ v0.91 で確かめた）
   const pc = q('peercast > base');
-  if (pc && attr(pc, 'path')?.trim()) out.peercastPath = resolvePath(attr(pc, 'path'), dir);
+  if (pc && attr(pc, 'path')?.trim()) {
+    out.peercastPath = resolvePath(attr(pc, 'path'), dir);
+    out.peercastClose = bool(pc, 'close'); // 終了時に PeerCast も終了する
+  }
 
   // プレイヤーは今使っている実行ファイルの場所と引数をそのまま引き継ぐ
   const players = [];

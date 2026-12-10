@@ -33,6 +33,7 @@ export function eventSchedule(ch, now = new Date()) {
   const days = (day - japanDay(now)) / DAY;
   return { days, label: days === 0 ? '本日開催' : days > 0 ? `あと${days}日` : '終了', today: days === 0, soon: days >= 0 && days <= 3 };
 }
-export function eventPriority(ch, now = new Date()) {
-  return !ch.event ? 0 : eventSchedule(ch, now).today ? -1 : 1;
+// pinToday：開催日の当日に先頭へ出すか
+export function eventPriority(ch, pinToday = true, now = new Date()) {
+  return !ch.event ? 0 : pinToday && eventSchedule(ch, now).today ? -1 : 1;
 }

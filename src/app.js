@@ -6,7 +6,7 @@ import { initP2pUI } from './p2p-ui.js';
 import { mergeP2P } from './p2p-channels.js';
 import { artworkAllowed } from './p2p-safety.js';
 import { DEFAULT_YPS, activeYps, isValidYpUrl, parseIndexTxt, streamUrl, playlistUrl, composeDetail, cleanDescription, mergeSameChannels } from './yp.js';
-import { PLACEHOLDER_HELP, buildArgs, findPlayer, bbsMatches } from './launcher.js';
+import { PLACEHOLDER_HELP, buildArgs, findPlayer, withBundledPlayer, bbsMatches } from './launcher.js';
 import { newFilter, compileFilter, filterMatches, evaluate, escapeRegex } from './filters.js';
 import { initFilterUI, ask } from './filter-ui.js';
 import { loadStore, saveStoreSoon, setStoreErrorHandler } from './store.js';
@@ -20,7 +20,7 @@ import { initYpErrorsUI } from './yp-errors-ui.js';
 import { initUpdateCheck } from './update-check.js';
 import { updateEnded, pruneEnded, playingRows, ENDED_KEEPS, DEFAULT_ENDED_KEEP, endedKeepOf, endedKeepLabel } from './ended.js';
 import { linkify } from './links.js';
-import { channelMedia, mediaButtons, artworkImage } from './channel-media.js';
+import { channelMedia, mediaButtons, plugButton, artworkImage, portUrl } from './channel-media.js';
 import { eventSchedule, eventPriority, japanDay } from './events.js';
 import { initActivityUI } from './activity-ui.js';
 import { initRankingUI } from './ranking-ui.js';
@@ -42,6 +42,7 @@ const defaults = {
   autoSec: 60,
   peercast: 'localhost:7144',
   peercastPath: '',  // ペカステの実行ファイル。起動時に動いていなければ起動する（ペカレコと同じ）
+  peercastClose: false, // PecaList を終わるときに、ペカステも終わらせる
   closeToTray: true, // 閉じるボタンでタスクトレイにしまう（終了はトレイのアイコンの右クリック）
   timeoutMs: 10000,
   // プレイヤー：{ enabled, path, args, type }
@@ -57,6 +58,7 @@ const defaults = {
   updateCheck: true,       // 新しい版が出ていないか、GitHub の配布ページを見る
   activityMinutes: 15,     // 勢いの取得間隔（15・30・60分）。利用者が増えると同じ掲示板に皆が取りに行くので、短くても15分
   bbs: { path: '', urlRegex: '.*' },
+  openPort: 7244,        // 右クリックの「特定ポートを開く」のポート番号
   dblAction: 'play',
   detailOpen: true,
   listLayout: 'single',
@@ -64,6 +66,7 @@ const defaults = {
   showListArtwork: false,
   showDetailArtwork: true,
   splitGenre: false,     // ジャンルを別の列に出す
+  eventNoPin: false,     // イベントYP の告知を、開催日の当日も先頭に出さない
   showOpenFree: false,   // 概要の <Open> / <Free> を表示する
   colOrder: [],          // 列の並び（空なら初期の並び）
   hiddenCols: [],        // 隠している列
@@ -104,12 +107,14 @@ const defaults = {
   blocks: [],            // ブロックリスト（blocks.js）
 };
 const settings = structuredClone(defaults);
+let firstRun = false; // 設定がまだない（初めて起動した）
 async function loadSettings() {
   let s = await loadStore('settings');
   if (!s) {
     // 前の版の設定を引き継ぐ
     try { s = JSON.parse(localStorage.getItem(LEGACY_SETTINGS_KEY) || 'null'); } catch { s = null; }
     if (s) saveSettings();
+    else firstRun = true;
   }
   if (s) Object.assign(settings, s);
   // 0.2.34 までから使っている人の録画の名前は変えない（PecaList のデフォルトの書式は新しく使い始める人だけ）
@@ -393,8 +398,8 @@ function sortValue(ch, key) {
 function sorted(list) {
   const { key, desc } = settings.sort;
   return list.slice().sort((a, b) => {
-    const priority = eventPriority(a) - eventPriority(b);
-    if (priority) return priority; // 当日のイベントは先頭、その他のイベントは末尾
+    const priority = eventPriority(a, !settings.eventNoPin) - eventPriority(b, !settings.eventNoPin);
+    if (priority) return priority; // 当日のイベントは先頭（設定で末尾にもできる）、その他のイベントは末尾
     if (a.info !== b.info) return a.info ? 1 : -1;
     const va = sortValue(a, key), vb = sortValue(b, key);
     const r = typeof va === 'number' ? va - vb : collator.compare(String(va), String(vb));
@@ -545,6 +550,21 @@ const CELLS = {
   ended: (ch) => cell(ch.ended ? new Date(ch.ended).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' }) : '', 'num'),
 };
 
+// 1行表示の名前：リンクがあれば、プラグのアイコンを1つだけ名前の横に出す（残りは2行表示と詳細）
+function oneLineCell(ch) {
+  const td = CELLS.name(ch);
+  const plug = settings.showMediaLinks ? plugButton(channelMedia(ch)) : null;
+  if (!plug) return td;
+  const row = document.createElement('div');
+  row.className = 'name-row';
+  const name = document.createElement('span');
+  name.className = 'channel-title';
+  name.append(...td.childNodes);
+  row.append(name, plug);
+  td.append(row);
+  return td;
+}
+
 function twoLineCell(ch) {
   const td = cell('', 'c-name c-summary');
   const media = channelMedia(ch);
@@ -598,7 +618,7 @@ function renderBody() {
     }
 
     for (const c of visibleColumns()) {
-      tr.appendChild(c.key === 'name' && settings.listLayout === 'two' ? twoLineCell(ch) : CELLS[c.key](ch, ev));
+      tr.appendChild(c.key === 'name' ? (settings.listLayout === 'two' ? twoLineCell(ch) : oneLineCell(ch)) : CELLS[c.key](ch, ev));
     }
     frag.appendChild(tr);
   }
@@ -1030,6 +1050,8 @@ function openMenu(x, y, ch) {
   if (stats) menu.appendChild(menuItem('統計URLを開く', () => openUrl(stats)));
   if (recUI.isRecording(ch)) menu.appendChild(menuItem('録画を止める', () => recUI.stopChannel(ch)));
   else menu.appendChild(menuItem(canRecord(ch) || ch.info ? '録画をする' : `録画をする（${ch.type || '不明な形式'} は未対応）`, () => recUI.start(ch), canRecord(ch)));
+  const port = ch.event ? '' : portUrl(ch, settings.openPort);
+  menu.appendChild(menuItem(`特定ポートを開く（${settings.openPort}）`, () => openUrl(port), !ch.info && !!port));
   const p2pPublishers=ch.p2pOnly?(ch.p2pOwn?[]:[ch.publisher]):(ch.p2pSources||[]).filter(k=>!(ch.p2pOwnKeys||[]).includes(k));
   for(const [index,key] of p2pPublishers.entries())menu.appendChild(menuItem('このP2P掲載者をブロック'+(p2pPublishers.length>1?`（${index+1}）`:''),()=>p2pUI.block(key,ch.name)));
   const tools = settings.tools.filter((t) => t.enabled && (t.path || t.browser));
@@ -1834,12 +1856,15 @@ function openSettings() {
   renderPlaceholderHelp();
   $('bbs-path').value = settings.bbs.path;
   $('bbs-regex').value = settings.bbs.urlRegex;
+  $('opt-open-port').value = settings.openPort;
   $('dbl-action').value = settings.dblAction;
   $('peercast').value = settings.peercast;
   $('peercast-path').value = settings.peercastPath;
+  $('opt-peercast-close').checked = settings.peercastClose;
   $('opt-close-tray').checked = settings.closeToTray;
   $('opt-split-genre').checked = settings.splitGenre;
   $('opt-open-free').checked = settings.showOpenFree;
+  $('opt-event-nopin').checked = settings.eventNoPin;
   $('opt-fav-light').value = favColor(settings.favColorLight, 'light');
   $('opt-fav-dark').value = favColor(settings.favColorDark, 'dark');
   $('opt-fav-rowbg').checked = settings.favRowBg;
@@ -1913,13 +1938,16 @@ $('settings-save').addEventListener('click', () => {
   settings.midAction = $('mid-action').value;
   settings.players = draftPlayers.map((p) => ({ ...p, path: p.path.trim(), type: p.type.trim() }));
   settings.bbs = { path: $('bbs-path').value.trim(), urlRegex: $('bbs-regex').value.trim() || '.*' };
+  { const p = parseInt($('opt-open-port').value, 10); settings.openPort = p >= 1 && p <= 65535 ? p : defaults.openPort; }
   settings.dblAction = $('dbl-action').value;
   settings.peercast = $('peercast').value.trim() || 'localhost:7144';
   settings.peercastPath = $('peercast-path').value.trim();
+  settings.peercastClose = $('opt-peercast-close').checked;
   settings.closeToTray = $('opt-close-tray').checked;
-  applyCloseToTray();
+  applyExit();
   settings.splitGenre = $('opt-split-genre').checked;
   settings.showOpenFree = $('opt-open-free').checked;
+  settings.eventNoPin = $('opt-event-nopin').checked;
   Object.assign(settings, draftFav());
   // 初めの色と同じなら空にしておく（将来、初めの色を変えたときに追いつけるように）
   if (settings.favColorLight === FAV_DEFAULT.light) settings.favColorLight = '';
@@ -2011,9 +2039,34 @@ $('peercast-browse').addEventListener('click', async () => {
   if (f) $('peercast-path').value = f;
 });
 
-function applyCloseToTray() {
-  if (tauri) tauri.core.invoke('set_close_to_tray', { on: Boolean(settings.closeToTray) }).catch(() => {});
+// 閉じるボタン・終了のときの動きを Rust 側に伝える
+function applyExit() {
+  if (!tauri) return;
+  tauri.core.invoke('set_close_to_tray', { on: Boolean(settings.closeToTray) }).catch(() => {});
+  tauri.core.invoke('set_peercast_close', { path: settings.peercastClose ? settings.peercastPath : '' }).catch(() => {});
 }
+
+// PCRPlayer付きの zip（PecaList.exe の隣に PCRPlayer フォルダがある）なら、プレイヤーが1つもないときに登録する。
+// フォルダごと移したときは、登録してある場所を今の場所に直す
+async function addBundledPlayer() {
+  if (!tauri) return;
+  let path = null;
+  try { path = await tauri.core.invoke('bundled_player'); } catch { return; }
+  if (!path) return;
+  const players = withBundledPlayer(settings.players, path);
+  if (players === settings.players) return;
+  settings.players = players;
+  saveSettings();
+}
+
+// 初めて起動した人にだけ、引っ越しの案内を1回出す（すぐ設定を保存するので、次の起動では出ない）
+function showWelcome() {
+  if (!firstRun) return;
+  saveSettings();
+  $('welcome').hidden = false;
+}
+$('welcome-close').addEventListener('click', () => { $('welcome').hidden = true; });
+$('welcome-settings').addEventListener('click', () => { $('welcome').hidden = true; openSettings(); });
 
 // ペカステが動いていなければ起動する（ペカレコと同じく、PecaList の起動時だけ）
 async function startPeercast() {
@@ -2263,7 +2316,9 @@ setStoreErrorHandler((e) => toast('保存できませんでした：' + e));
   } catch (e) {
     toast('設定の読み込みに失敗しました：' + e);
   }
-  applyCloseToTray();
+  await addBundledPlayer();
+  showWelcome();
+  applyExit();
   startPeercast();
   renderDockButtons();
   if (settings.docked) await dock(true); // 前回、張り付けたまま終わった

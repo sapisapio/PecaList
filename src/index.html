@@ -225,6 +225,7 @@
         <h3>表示</h3>
         <div class="field"><label class="chk"><input type="checkbox" id="opt-split-genre"> ジャンルを別の列に分ける</label></div>
         <div class="field"><label class="chk"><input type="checkbox" id="opt-open-free"> 概要の &lt;Open&gt; / &lt;Free&gt; を表示する</label></div>
+        <div class="field"><label class="chk"><input type="checkbox" id="opt-event-nopin"> イベントYPの告知を当日になっても最上位にあげない</label></div>
         <div class="field"><label>お気に入りの色</label>
           <span class="fav-pick">ライト <input type="color" id="opt-fav-light"></span>
           <span class="fav-pick">ダーク <input type="color" id="opt-fav-dark"></span>
@@ -235,7 +236,7 @@
       </section>
       <section>
         <h3>画像・関連リンク</h3>
-        <div class="field"><label class="chk"><input type="checkbox" id="opt-media-buttons"> 曲情報のURLボタンを2行一覧と詳細に表示する</label></div>
+        <div class="field"><label class="chk"><input type="checkbox" id="opt-media-buttons"> 曲情報のURL・ポートのボタンを表示する</label></div>
         <div class="field"><label class="chk"><input type="checkbox" id="opt-list-artwork"> 2行の一覧の先頭に画像を表示する</label></div>
         <div class="field"><label class="chk"><input type="checkbox" id="opt-detail-artwork"> 下の詳細パネルに画像を表示する</label></div>
       </section>
@@ -302,12 +303,14 @@
             <option value="none">何もしない</option>
           </select>
         </div>
+        <div class="field"><label>右クリックで開くポート</label><input id="opt-open-port" type="number" min="1" max="65535" style="flex:none;width:80px"></div>
       </section>
       <section>
         <h3>PeerCast</h3>
         <div class="field"><label>アドレス</label><input id="peercast" spellcheck="false" placeholder="localhost:7144"></div>
         <div class="field"><label>実行ファイル</label><input id="peercast-path" spellcheck="false" placeholder="例：C:\Program Files\PeerCastStation\PeerCastStation.exe"><button class="btn" id="peercast-browse">参照</button></div>
         <p class="hint">PecaList の起動時に、動いていなければ起動します。</p>
+        <label class="chk"><input type="checkbox" id="opt-peercast-close"> PecaList を終了したとき、ペカステも終了する（上の実行ファイルの指定が必要）</label>
       </section>
       <section>
         <h3>終了</h3>
@@ -409,6 +412,17 @@
       <span class="fe-err" id="mig-err"></span>
       <button class="btn" id="mig-cancel">キャンセル</button>
       <button class="btn primary" id="mig-go">取り込む</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="welcome" hidden>
+  <div class="dialog small" role="dialog" aria-labelledby="welcome-title">
+    <div class="dlg-head"><h2 id="welcome-title">ペカレコを使っていた方へ</h2></div>
+    <div class="dlg-body"><p>設定の「ペカレコから引っ越す」で、ペカレコの設定とフィルタを取り込めます。</p></div>
+    <div class="dlg-foot">
+      <button class="btn" id="welcome-close">閉じる</button>
+      <button class="btn primary" id="welcome-settings">設定を開く</button>
     </div>
   </div>
 </div>

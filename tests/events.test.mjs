@@ -9,8 +9,9 @@ assert.equal(eventSchedule(event,new Date('2026-11-19T03:00:00Z')).label,'あと
 assert.equal(eventSchedule(event,new Date('2026-11-21T14:59:59Z')).today,false);
 assert.equal(eventSchedule(event,new Date('2026-11-21T15:00:00Z')).today,true,'日本時間の0時で本日開催へ');
 assert.equal(eventSchedule(event,new Date('2026-11-22T15:00:00Z')).label,'終了');
-assert.equal(eventPriority(event,new Date('2026-11-22T03:00:00Z')),-1);
-assert.equal(eventPriority(event,new Date('2026-11-19T03:00:00Z')),1);
+assert.equal(eventPriority(event,true,new Date('2026-11-22T03:00:00Z')),-1);
+assert.equal(eventPriority(event,false,new Date('2026-11-22T03:00:00Z')),1,'設定で当日も先頭に出さない');
+assert.equal(eventPriority(event,true,new Date('2026-11-19T03:00:00Z')),1);
 assert.equal(eventPriority({event:false}),0);
 assert.equal(eventDay({event:true,detail:'2028年2月29日 開催'}),Date.UTC(2028,1,29));
 assert.equal(eventDay({event:true,detail:'2027/02/29 開催'}),null,'不正日付は補正せず未確認');

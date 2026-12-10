@@ -207,6 +207,7 @@ td.c-yp, td.c-type, td.c-tip { color: var(--text-3); font-size: calc(var(--font-
   box-shadow: var(--shadow); display: flex; flex-direction: column; font-size: 13px;
   user-select: text;
 }
+.dialog.small { width: min(420px, calc(100vw - 32px)); }
 .dlg-head { padding: 14px 18px 6px; }
 .dlg-head h2 { margin: 0; font-size: 16px; }
 .dlg-body { padding: 0 18px; overflow: auto; }
@@ -582,6 +583,9 @@ a.media-link svg { width: 1em; height: 1em; flex: none; }
 .channel-copy { flex: 1; min-width: 0; }
 .channel-heading { display: flex; align-items: center; gap: 5px; height: calc(var(--font-size) * 1.7); overflow: hidden; }
 .channel-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 1行表示：名前が長いときは名前を「…」にして、プラグのアイコンは見せる。行の高さは変えない */
+.name-row { display: flex; align-items: center; gap: 5px; }
+.name-row a.plug { flex: none; margin: -4px 0; padding: 0 6px; font-size: 13px; color: var(--accent); }
 .channel-heading .media-links { flex: 0 1 auto; max-width: 70%; }
 .channel-description { overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--row-text, var(--text)); line-height: 1.6; }
 

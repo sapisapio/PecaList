@@ -81,6 +81,14 @@ export function buildArgs(template, ch, peercast, extra) {
 }
 
 // 形式に合うプレイヤーを探す（上にあるものが優先）
+// 同梱の PCRPlayer（path）を足したプレイヤーの一覧。変えるところがなければ、元の一覧をそのまま返す
+export function withBundledPlayer(players, path) {
+  if (!players.length) return [{ enabled: true, path, args: '"$x" "$0" "$3"', type: 'FLV|WMV', bundled: true }];
+  // 同梱のものとして登録した行だけ、場所を直す（利用者が別の exe に変えていたら触らない）
+  const old = players.find((p) => p.bundled && p.path !== path && /\\PCRPlayer\\PCRPlayer64\.exe$/i.test(p.path));
+  return old ? players.map((p) => (p === old ? { ...p, path } : p)) : players;
+}
+
 export function findPlayer(players, ch) {
   return players.find((p) => {
     if (!p.enabled || !p.path) return false;

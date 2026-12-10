@@ -33,3 +33,18 @@ assert.equal(channelMedia({trackUrl:'999.999.999.999:7244 192.0.2.1:99999'}).lin
 
 assert.equal(channelMedia({trackUrl:'https://www.example.com/very/long/path?a=1'}).links[0].label,'example');
 assert.equal(channelMedia({trackUrl:'https://long-subdomain-name-for-website.example.com/'}).links[0].label.length,20);
+
+// 「P7244」と書いてあると、配信者のそのポートを開くボタンにする
+{
+  const tip = '192.0.2.1:7144', port = (o) => channelMedia({ tip, ...o }).links;
+  assert.deepEqual(port({ detail: '雑談P7244です' }), [{ url: 'http://192.0.2.1:7244/', label: 'ポート' }]);
+  for (const k of ['name', 'genre', 'comment', 'trackTitle', 'trackArtist']) assert.equal(port({ [k]: 'P80' }).length, 1, k);
+  assert.equal(port({ detail: 'P7244 P8080', comment: 'P7244' }).length, 2, '同じポートは1つ');
+  assert.equal(port({ detail: 'P7244', trackUrl: '192.0.2.1:7244' }).length, 1, 'IP:ポートと同じなら1つ');
+  for (const d of ['1080P60', 'P2P', 'XP7244', 'P123456', 'P0', 'P65536', 'p7244', 'Ｐ7244', 'P7244a', 'https://example.com/P7244']) {
+    assert.equal(port({ detail: d }).filter((l) => l.label === 'ポート').length, 0, d);
+  }
+  assert.equal(port({ tip: '', detail: 'P7244' }).length, 0);
+  assert.equal(port({ event: true, detail: 'P7244' }).length, 0);
+  assert.equal(port({ tip: '[2001:db8::1]:7144', detail: 'P7244' })[0].url, 'http://[2001:db8::1]:7244/');
+}
