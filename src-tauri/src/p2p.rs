@@ -78,3 +78,76 @@ impl P2p {pub fn shutdown(&self){if let Some(mut w)=self.0.lock().unwrap().take(
   w.request(json!({"method":action,"channelId":channel_id}))
  }).await.map_err(|e|e.to_string())?
 }
+
+// ---- P2P の掲載の接続先の確認 ----
+// 掲載の接続先（配信者のペカステ）は自己申告なので、偽の掲載なら関係ない人の IP が書いてあるかもしれない。
+// 再生・録画の前に、そのペカステの /channel/ID に PCP の形で聞き、そのチャンネルを本当に持っているか確かめる。
+// ペカステは、持っていれば 200（リレーがいっぱいなら 503）、なければ 404 を返す（本家 PCPOutputStream.cs）。
+// 聞くのは1回だけで、返事の見出しを読んだらすぐ切る。
+
+/// 公開の IPv4 と、そのポートか（家の中の住所などは聞きに行かない。P2P 側の publicEndpoint と同じ決まり）
+fn public_endpoint(tip:&str)->Option<std::net::SocketAddrV4>{
+ let addr:std::net::SocketAddrV4=tip.parse().ok()?;
+ if addr.port()==0 {return None}
+ let [a,b,c,_]=addr.ip().octets();
+ let private=a==0||a==10||a==127||a>=224||(a==100&&(64..=127).contains(&b))||(a==169&&b==254)||(a==172&&(16..=31).contains(&b))||(a==192&&(b==168||b==0))||(a==198&&(b==18||b==19||(b==51&&c==100)))||(a==203&&b==0&&c==113);
+ if private {None} else {Some(addr)}
+}
+
+/// ペカステの返事の見出しから、そのチャンネルを持っているかを判断する
+fn has_channel(head:&str,id:&str)->bool{
+ let mut lines=head.split("\r\n");
+ let status=lines.next().unwrap_or("");
+ let mut parts=status.split_whitespace();
+ if !parts.next().is_some_and(|p|p.starts_with("HTTP/")) {return false}
+ if !matches!(parts.next(),Some("200")|Some("503")) {return false}
+ // チャンネルIDが書いてあれば、聞いたものと同じか確かめる
+ for line in lines {
+  if let Some((name,value))=line.split_once(':') {
+   if name.trim().eq_ignore_ascii_case("x-peercast-channelid") {return value.trim().eq_ignore_ascii_case(id)}
+  }
+ }
+ true
+}
+
+fn check_endpoint(tip:&str,id:&str)->bool{
+ use std::net::TcpStream;
+ if id.len()!=32||!id.bytes().all(|b|b.is_ascii_hexdigit()) {return false}
+ let Some(addr)=public_endpoint(tip) else {return false};
+ let timeout=Duration::from_secs(3);
+ let Ok(mut s)=TcpStream::connect_timeout(&addr.into(),timeout) else {return false};
+ let _=s.set_read_timeout(Some(timeout));let _=s.set_write_timeout(Some(timeout));
+ let request=format!("GET /channel/{} HTTP/1.0\r\nx-peercast-pcp:1\r\nUser-Agent: PecaList\r\n\r\n",id.to_ascii_uppercase());
+ if s.write_all(request.as_bytes()).is_err() {return false}
+ let mut head=Vec::new();let mut buf=[0u8;1024];
+ let started=Instant::now();
+ while head.len()<8192&&started.elapsed()<timeout {
+  match s.read(&mut buf){Ok(0)|Err(_)=>break,Ok(n)=>head.extend_from_slice(&buf[..n])}
+  if head.windows(4).any(|w|w==b"\r\n\r\n") {break}
+ }
+ let _=s.shutdown(std::net::Shutdown::Both);
+ has_channel(&String::from_utf8_lossy(&head),id)
+}
+
+#[tauri::command] pub async fn p2p_check_endpoint(tip:String,channel_id:String)->bool{
+ tauri::async_runtime::spawn_blocking(move||check_endpoint(&tip,&channel_id)).await.unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+ use super::*;
+ const ID:&str="0123456789ABCDEF0123456789ABCDEF";
+ #[test] fn endpoint_must_be_public_ipv4(){
+  assert!(public_endpoint("8.8.8.8:7144").is_some());
+  for bad in ["192.168.1.2:7144","10.0.0.1:7144","127.0.0.1:7144","172.20.0.1:7144","8.8.8.8:0","example.com:7144","[::1]:7144","8.8.8.8"] {assert!(public_endpoint(bad).is_none(),"{bad}")}
+ }
+ #[test] fn judges_peercast_answers(){
+  assert!(has_channel(&format!("HTTP/1.0 200 OK\r\nx-peercast-channelid: {ID}\r\nContent-Type:application/x-peercast-pcp\r\n\r\n"),ID));
+  assert!(has_channel(&format!("HTTP/1.0 503 Service Unavailable\r\nx-peercast-channelid: {}\r\n\r\n",ID.to_lowercase()),ID));
+  assert!(has_channel("HTTP/1.0 200 OK\r\n\r\n",ID),"IDを返さないペカキャストも持っているとみなす");
+  assert!(!has_channel("HTTP/1.0 404 Not Found\r\n\r\n",ID));
+  assert!(!has_channel("HTTP/1.0 200 OK\r\nx-peercast-channelid: FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF\r\n\r\n",ID),"違うチャンネル");
+  assert!(!has_channel("SSH-2.0-OpenSSH_9.6\r\n",ID));
+  assert!(!has_channel("",ID));
+ }
+}

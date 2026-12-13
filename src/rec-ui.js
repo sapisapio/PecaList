@@ -80,6 +80,9 @@ export function initRecUI(ctx) {
   async function start(ch, auto = null) {
     if (!ch) { ctx.toast('チャンネルタブで録画するチャンネルを選んでください'); return; }
     if (!canRecord(ch)) { ctx.toast(`${ch.type || 'この形式'} の配信はまだ録画できません（FLV のみ）`); return; }
+    // P2P だけの配信は、接続先にそのチャンネルが本当にあるか確かめてから（app.js の p2pEndpointOk）
+    const ng = await ctx.checkEndpoint(ch);
+    if (ng) { ctx.toast(ng); return; }
     const cid = ch.id.toUpperCase();
     if (recOf(cid) || starting.has(cid)) { if (!auto) ctx.toast(`「${ch.name}」はもう録画しています`); return; }
     if (!settings.recDir) { ctx.toast('録画の保存先を決めてください（⚙ 設定）'); return; }

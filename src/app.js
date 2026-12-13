@@ -1381,6 +1381,23 @@ async function launch(path, args) {
 
 const argExtra = (ch) => ({ filterName: evalOf(ch).first?.name || '' });
 
+// P2P だけの配信は、掲載に書いてある接続先（配信者のペカステ）に、そのチャンネルが本当にあるかを確かめてから使う。
+// 偽の掲載で、関係ない人の IP に皆のペカステをつなぎに行かせないため（Rust の p2p_check_endpoint）。
+// 結果は、あったら1分、なかったら15秒覚えておく
+const endpointChecks = new Map();
+async function p2pEndpointOk(ch) {
+  if (!ch || !ch.p2pOnly || ch.p2pOwn || !tauri) return true;
+  const key = `${ch.tip}/${ch.id}`, hit = endpointChecks.get(key), now = Date.now();
+  if (hit && now - hit.at < (hit.ok ? 60000 : 15000)) return hit.ok;
+  let ok = false;
+  try { ok = await tauri.core.invoke('p2p_check_endpoint', { tip: ch.tip || '', channelId: ch.id }); } catch { ok = false; }
+  endpointChecks.delete(key);
+  endpointChecks.set(key, { ok, at: now });
+  if (endpointChecks.size > 200) endpointChecks.delete(endpointChecks.keys().next().value);
+  return ok;
+}
+const p2pEndpointNg = (ch, what) => `「${ch.name}」は P2P の掲載の接続先に配信が見つからないので${what}`;
+
 // auto：お気に入りの新着の自動再生（ブロックリストの「自動の再生」で判定する）
 async function play(ch, auto = false) {
   if (!ch || ch.info) return;
@@ -1391,6 +1408,7 @@ async function play(ch, auto = false) {
   }
   const b = await blockedBy(ch, auto ? 'autoPlay' : 'manualPlay');
   if (b) { toast(`「${ch.name}」はブロックリスト（${blockLabel(b)}）に当たるので再生しません`); return; }
+  if (!(await p2pEndpointOk(ch))) { toast(p2pEndpointNg(ch, '再生しません')); return; }
   try {
     await launch(p.path, buildArgs(p.args, ch, settings.peercast, argExtra(ch)));
   } catch (e) {
@@ -1402,6 +1420,7 @@ async function runTool(t, ch) {
   if (!ch || ch.info) return;
   const b = await blockedBy(ch, 'manualPlay');
   if (b) { toast(`「${ch.name}」はブロックリスト（${blockLabel(b)}）に当たるのでツールを起動しません`); return; }
+  if (!(await p2pEndpointOk(ch))) { toast(p2pEndpointNg(ch, 'ツールを起動しません')); return; }
   const args = buildArgs(t.args, ch, settings.peercast, argExtra(ch));
   try {
     if (t.browser) await openUrl(args.join(' '));
@@ -1450,8 +1469,12 @@ $('body').addEventListener('auxclick', (e) => {
   clickAction(settings.midAction, findChannel(tr.dataset.key));
 });
 
+// ブラウザで開くのは http / https の URL だけ（YP や P2P から来た、ほかの形の URL は開かない）
 async function openUrl(url) {
   if (!url) return;
+  let ok = false;
+  try { ok = ['http:', 'https:'].includes(new URL(url).protocol); } catch { ok = false; }
+  if (!ok) { toast('開けない形のURLです：' + String(url).slice(0, 100)); return; }
   try {
     if (tauri) await tauri.core.invoke('plugin:opener|open_url', { url });
     else window.open(url, '_blank', 'noopener');
@@ -2283,6 +2306,7 @@ const recUI = initRecUI({
   settings, saveSettings, getFilters: () => state.filters, allChannels, findChannel, evalOf, detailText, toast, ask, play, showTab,
   selectedChannel: () => findChannel(state.selectedKey),
   checkBlock: (ch, auto) => blockedBy(ch, auto ? 'autoRecord' : 'manualRecord'),
+  checkEndpoint: async (ch) => ((await p2pEndpointOk(ch)) ? '' : p2pEndpointNg(ch, '録画しません')),
   blockLabel,
   isShown: () => state.tab === 'rec',
   addPopup: addCardPopup,

@@ -5,7 +5,7 @@ import {isIP} from 'node:net';
 
 // v2（0.2.17）：掲載に配信の経過時間（uptime、秒）を足した。形が違う v1 とは別のネットワークにして混ざらないようにする
 export const NETWORK='pecalist-channel-sharing-v2-7c1e5a9d3b6f48e2a0d4c8b1f9e36a57';
-export const TTL=90000, SKEW=60000, MAX_RECORDS=256;
+export const TTL=90000, SKEW=60000, MAX_RECORDS=256, PER_PUBLISHER=3;
 export const publisherKeyValid=k=>typeof k==='string'&&k.length===60&&/^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$/.test(k)&&Buffer.from(k,'base64').toString('base64')===k;
 const FIELDS=['v','network','publisher','channelId','session','seq','issuedAt','expiresAt','kind','body','signature'];
 const BODY_FIELDS=['name','detail','listeners','type'];
@@ -55,8 +55,15 @@ export class Catalog {
     if(previous&&r.seq<=previous.record.seq)return {status:'ignored',reason:'old/duplicate'};
     if(r.kind==='upsert'&&this.closed.has(closedKey))return {status:'ignored',reason:'closed session'};
     const own=r.publisher===this.ownPublisher;
-    if(!previous&&(this.entries.size>=(own?MAX_RECORDS:MAX_RECORDS-8)||[...this.entries.values()].filter(e=>e.record.publisher===r.publisher).length>=8))return {status:'ignored',reason:'capacity'};
-    if(!previous&&!historical&&!own&&!admit())return {status:'ignored',reason:'admission rate'};
+    let victim=null;
+    if(!previous){
+      // 普通の PecaList は同時に1件しか載せないので、他人の鍵は1つにつき PER_PUBLISHER 件まで
+      if(!own&&this.publisherCount(r.publisher)>=PER_PUBLISHER)return {status:'ignored',reason:'capacity'};
+      // いっぱいなら、終わった掲載か、件数のいちばん多い鍵の掲載を追い出して空ける（荒らしで埋め尽くされたままにしない）
+      if(this.entries.size>=(own?MAX_RECORDS:MAX_RECORDS-8)){victim=this.victim();if(!victim)return {status:'ignored',reason:'capacity'};}
+      if(!historical&&!own&&!admit())return {status:'ignored',reason:'admission rate'};
+      if(victim){const e=this.entries.get(victim);this.entries.delete(victim);this.changed({event:'listing-evicted',publisher:shortId(e.record.publisher),channelId:e.record.channelId.slice(0,8)});}
+    }
     const record=structuredClone(r);
     const remaining=Math.max(0,Math.min(TTL,r.expiresAt-wall));
     const retention=historical?Math.max(0,Math.min(TTL*3+SKEW,r.issuedAt+TTL*3+SKEW-wall)):TTL*3+SKEW;
@@ -64,6 +71,21 @@ export class Catalog {
     if(r.kind==='stop'){if(this.closed.size>=MAX_RECORDS*4)this.closed.delete(this.closed.keys().next().value);this.closed.set(closedKey,mono+TTL*3+SKEW);}
     this.changed({event:r.kind==='stop'?'listing-stopped':previous?.active?'listing-updated':'listing-added',publisher:shortId(r.publisher),channelId:r.channelId.slice(0,8),seq:r.seq});
     return {status:'accepted',record};
+  }
+  publisherCount(publisher){let n=0;for(const e of this.entries.values())if(e.record.publisher===publisher)n++;return n;}
+  // 追い出す掲載：自分の掲載は追い出さない。終わった（期限切れ・終了）掲載を先に、なければ2件以上持っている鍵のうち件数のいちばん多い鍵の、期限のいちばん近い掲載
+  victim(){
+    let ended=null,endedAt=Infinity;const counts=new Map();
+    for(const [key,e]of this.entries){
+      if(e.record.publisher===this.ownPublisher)continue;
+      if(!e.active&&e.retainUntil<endedAt){ended=key;endedAt=e.retainUntil;}
+      counts.set(e.record.publisher,(counts.get(e.record.publisher)||0)+1);
+    }
+    if(ended)return ended;
+    let most=null,max=1;for(const [p,n]of counts)if(n>max){most=p;max=n;}
+    if(!most)return null;
+    let pick=null,at=Infinity;for(const [key,e]of this.entries)if(e.record.publisher===most&&e.deadline<at){pick=key;at=e.deadline;}
+    return pick;
   }
   sweep(){
     const mono=this.mono();

@@ -690,6 +690,7 @@ pub fn run() {
       window_state,
       p2p::p2p_state,
       p2p::p2p_action,
+      p2p::p2p_check_endpoint,
       fetch_text,
       fetch_bbs_subject,
       peercast_playing,

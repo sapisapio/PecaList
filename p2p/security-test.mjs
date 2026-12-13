@@ -29,9 +29,29 @@ n=new ShareNode();try{
  for(let i=1;i<=65;i++){const k=newIdentity(),r=signedRecord(k,{channelId:cid(i),session:'a'.repeat(32),seq:1,body:{name:'試験',detail:'',listeners:0,type:'DEMO'}});n.receive(p,{type:'record',record:r});}
  assert.equal(n.catalog.rows().length,64,'新しい掲載の大量投入に上限');assert(!c.destroyed);
 }finally{await n.close()}
+const other=(k,i,seq=1,kind='upsert')=>signedRecord(k,{channelId:cid(i),session:'b'.repeat(32),seq,kind,body:kind==='stop'?null:{name:'他者',detail:'',listeners:0,type:'DEMO'}});
 n=new ShareNode();try{
- for(let group=0;group<31;group++){const k=newIdentity();for(let j=0;j<8;j++)assert.equal(n.catalog.accept(signedRecord(k,{channelId:cid(group*8+j+1),session:'a'.repeat(32),seq:j+1,body:{name:'他者',detail:'',listeners:0,type:'DEMO'}})).status,'accepted');}
- assert.equal(n.catalog.rows().length,248);assert.equal(n.catalog.accept(rec(999)).reason,'capacity');n.action('start');assert(n.view().rows.some(r=>r.own),'他者の掲載で埋まっても自分の掲載枠を残す');
+ const k=newIdentity();for(let j=1;j<=3;j++)assert.equal(n.catalog.accept(other(k,j)).status,'accepted');
+ assert.equal(n.catalog.accept(other(k,4)).reason,'capacity','他人の鍵1つで載せられるのは3件まで');
+}finally{await n.close()}
+n=new ShareNode();try{
+ // 3件ずつの鍵で埋めても、新しい掲載は件数の多い鍵の掲載を追い出して入る
+ const heavy=[];for(let g=0;g<82;g++){const k=newIdentity();heavy.push(k.publisher);for(let j=0;j<3;j++)assert.equal(n.catalog.accept(other(k,g*3+j+1)).status,'accepted');}
+ const k2=newIdentity();for(let j=0;j<2;j++)n.catalog.accept(other(k2,1000+j));
+ assert.equal(n.catalog.entries.size,248);
+ const legit=newIdentity();assert.equal(n.catalog.accept(other(legit,5000)).status,'accepted','いっぱいでも新しい掲載が入る');
+ assert.equal(n.catalog.entries.size,248);assert(n.catalog.rows().some(r=>r.publisherKey===legit.publisher));
+ assert(heavy.some(p=>n.catalog.publisherCount(p)===2),'追い出したのは件数の多い鍵の掲載');
+ n.action('start');assert(n.view().rows.some(r=>r.own),'他者の掲載で埋まっても自分の掲載枠を残す');
  const remote=n.catalog.rows().find(r=>!r.own).publisherKey;n.setBlocked([remote]);assert(!n.catalog.rows().some(r=>r.publisherKey===remote));assert(n.view().rows.some(r=>r.own));
 }finally{await n.close()}
-console.log('PASS byte budgets, sync flood/dedup, bounded/coalesced output, blocked forwarding purge, new listing admission, own capacity reservation');
+n=new ShareNode();try{
+ // 終わった掲載が先に追い出される
+ const keys=[];for(let i=0;i<248;i++){const k=newIdentity();keys.push(k);n.catalog.accept(other(k,i+1));}
+ assert.equal(n.catalog.accept(other(keys[100],101,2,'stop')).status,'accepted');
+ const legit=newIdentity();assert.equal(n.catalog.accept(other(legit,5000)).status,'accepted');
+ assert(!n.catalog.entries.has(keys[100].publisher+'/'+cid(101)),'終了した掲載から追い出す');
+ // 1件ずつの鍵で埋め尽くされると、新しい掲載は入らない（多数の鍵の荒らしは防ぎきれない）
+ assert.equal(n.catalog.accept(other(newIdentity(),6000)).reason,'capacity');
+}finally{await n.close()}
+console.log('PASS byte budgets, sync flood/dedup, bounded/coalesced output, blocked forwarding purge, new listing admission, per-key cap, eviction when full, own capacity reservation');

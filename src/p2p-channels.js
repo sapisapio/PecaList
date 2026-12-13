@@ -5,10 +5,15 @@ export function p2pUptime(r){
  if(sec<0)return {uptime:'',uptimeMin:-1};
  const min=Math.floor(sec/60);return {uptime:`${Math.floor(min/60)}:${String(min%60).padStart(2,'0')}`,uptimeMin:min};
 }
+// P2P で受け取ったコンタクトURLは、http / https のものだけ使う（ほかの形の URL や、プレイヤー・BBSブラウザへの変な引数を通さない）
+export function webUrl(v){
+ if(typeof v!=='string'||!v)return '';
+ try{const u=new URL(v);return ['http:','https:'].includes(u.protocol)&&!u.username&&!u.password?v:'';}catch{return '';}
+}
 export function receivedChannels(rows){
  return (rows||[]).filter(r=>r.type==='PEERCAST'&&/^[A-F0-9]{32}$/.test(r.channelId)&&!/^0+$/.test(r.channelId)).map(r=>({
   key:`P2P/${r.channelId}/${r.publisherKey||r.publisher}`,name:r.name,id:r.channelId,tip:r.endpoint,
-  contactUrl:r.contactUrl||'',genre:r.genre||'',detail:r.detail||'',comment:r.comment||'',listeners:r.listeners,relays:r.relays,bitrate:r.bitrate,type:r.contentType,
+  contactUrl:webUrl(r.contactUrl),genre:r.genre||'',detail:r.detail||'',comment:r.comment||'',listeners:r.listeners,relays:r.relays,bitrate:r.bitrate,type:r.contentType,
   trackArtist:r.track?.creator||'',trackTitle:r.track?.name||'',trackAlbum:r.track?.album||'',trackUrl:r.track?.url||'',...p2pUptime(r),status:'',direct:false,info:false,event:false,
   ypName:'P2P',ypUrl:'',p2pOnly:true,p2pOwn:Boolean(r.own),publisher:r.publisherKey||r.publisher,sourceLabel:'P2P',
  }));

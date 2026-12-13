@@ -1,6 +1,6 @@
 [package]
 name = "pecalist"
-version = "0.2.37"
+version = "0.2.38"
 description = "PecaList"
 authors = ["sapisapio"]
 license = "GPL-3.0-or-later"
